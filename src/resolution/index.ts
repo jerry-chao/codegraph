@@ -174,6 +174,37 @@ const CPP_BUILT_INS = new Set([
   'move', 'forward', 'swap',
 ]);
 
+const ELIXIR_STDLIB_PREFIXES = [
+  'Enum.', 'String.', 'Map.', 'List.', 'Keyword.', 'Tuple.', 'MapSet.',
+  'IO.', 'File.', 'Path.', 'System.', 'Process.', 'Agent.', 'Task.',
+  'GenServer.', 'Supervisor.', 'Registry.', 'DynamicSupervisor.',
+  'Logger.', 'Inspect.', 'Protocol.', 'Stream.', 'Range.', 'Regex.',
+  'DateTime.', 'NaiveDateTime.', 'Date.', 'Time.', 'Calendar.',
+  'Integer.', 'Float.', 'Atom.', 'Code.', 'Macro.', 'Module.',
+  'Kernel.', 'Access.', 'Base.', 'URI.', 'Version.',
+  // Phoenix / Ecto / Plug — common framework stdlib
+  'Phoenix.', 'Ecto.', 'Plug.', 'Conn.',
+  // Erlang modules
+  ':lists.', ':maps.', ':ets.', ':io.', ':erlang.', ':timer.', ':gen_server.',
+  ':crypto.', ':binary.', ':string.', ':math.', ':os.', ':file.',
+];
+
+const ELIXIR_KERNEL_FUNCS = new Set([
+  'is_nil/1', 'is_atom/1', 'is_binary/1', 'is_boolean/1', 'is_float/1',
+  'is_function/1', 'is_function/2', 'is_integer/1', 'is_list/1', 'is_map/1',
+  'is_number/1', 'is_pid/1', 'is_port/1', 'is_reference/1', 'is_tuple/1',
+  'is_struct/1', 'is_struct/2', 'is_exception/1', 'is_exception/2',
+  'to_string/1', 'to_charlist/1', 'inspect/1', 'inspect/2',
+  'length/1', 'map_size/1', 'tuple_size/1', 'byte_size/1', 'bit_size/1',
+  'hd/1', 'tl/1', 'elem/2', 'put_elem/3',
+  'abs/1', 'div/2', 'rem/2', 'max/2', 'min/2', 'round/1', 'trunc/1',
+  'not/1', 'and/2', 'or/2', 'in/2', 'not in/2',
+  'send/2', 'self/0', 'spawn/1', 'spawn/3', 'spawn_link/1', 'spawn_link/3',
+  'exit/1', 'throw/1', 'raise/1', 'raise/2', 'reraise/2', 'reraise/3',
+  'apply/2', 'apply/3', 'function_exported?/3', 'macro_exported?/3',
+  'dbg/0', 'dbg/1', 'dbg/2',
+]);
+
 /**
  * Reference Resolver
  *
@@ -536,6 +567,17 @@ export class ReferenceResolver {
         const tail = name.substring(lastDot + 1);
         if (tail && this.knownNames.has(tail)) return true;
       }
+
+      // Elixir: `Foo.Bar.func/N` — check the trailing `func/N` segment
+      // which is the actual function name stored in the graph.
+      const slashIdx = name.lastIndexOf('/');
+      if (slashIdx > 0) {
+        const lastDotBeforeSlash = name.lastIndexOf('.', slashIdx);
+        if (lastDotBeforeSlash > 0) {
+          const funcWithArity = name.substring(lastDotBeforeSlash + 1);
+          if (this.knownNames.has(funcWithArity)) return true;
+        }
+      }
     }
     const colonIdx = name.indexOf('::');
     if (colonIdx > 0) {
@@ -889,6 +931,16 @@ export class ReferenceResolver {
         return true;
       }
       if (PASCAL_BUILT_INS.has(name)) {
+        return true;
+      }
+    }
+
+    // Elixir stdlib modules and Kernel functions
+    if (ref.language === 'elixir') {
+      if (ELIXIR_STDLIB_PREFIXES.some((p) => name.startsWith(p))) {
+        return true;
+      }
+      if (ELIXIR_KERNEL_FUNCS.has(name)) {
         return true;
       }
     }

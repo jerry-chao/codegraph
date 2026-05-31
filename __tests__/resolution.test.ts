@@ -1603,4 +1603,72 @@ func main() {
       }
     });
   });
+
+  describe('Elixir Resolution', () => {
+    it('should resolve cross-file qualified calls via Mix module-name convention', async () => {
+      // Create an Elixir project with two modules
+      fs.mkdirSync(path.join(tempDir, 'lib/my_app'), { recursive: true });
+      fs.writeFileSync(
+        path.join(tempDir, 'lib/my_app/accounts.ex'),
+        `defmodule MyApp.Accounts do
+  def changeset(user, attrs) do
+    user
+  end
+end
+`
+      );
+      fs.writeFileSync(
+        path.join(tempDir, 'lib/my_app/web.ex'),
+        `defmodule MyApp.Web do
+  def create(user) do
+    MyApp.Accounts.changeset(user, %{})
+  end
+end
+`
+      );
+
+      cg = await CodeGraph.init(tempDir, { index: true });
+      cg.resolveReferences();
+
+      const changeset = cg.getNodesByKind('function').find(
+        (n) => n.name === 'changeset/2' && n.filePath.includes('accounts.ex')
+      );
+      expect(changeset).toBeDefined();
+
+      const callers = cg.getCallers(changeset!.id);
+      expect(callers.some((c) => c.node.filePath.includes('web.ex'))).toBe(true);
+    });
+
+    it('should resolve imports edge from alias/use/import directives', async () => {
+      fs.mkdirSync(path.join(tempDir, 'lib/my_app'), { recursive: true });
+      fs.writeFileSync(
+        path.join(tempDir, 'lib/my_app/repo.ex'),
+        `defmodule MyApp.Repo do
+  def get(schema, id), do: nil
+end
+`
+      );
+      fs.writeFileSync(
+        path.join(tempDir, 'lib/my_app/service.ex'),
+        `defmodule MyApp.Service do
+  alias MyApp.Repo
+
+  def fetch(id) do
+    Repo.get(User, id)
+  end
+end
+`
+      );
+
+      cg = await CodeGraph.init(tempDir, { index: true });
+      cg.resolveReferences();
+
+      // The alias should create an imports edge from MyApp.Service to MyApp.Repo
+      const repoModule = cg.getNodesByKind('module').find((n) => n.name === 'MyApp.Repo');
+      expect(repoModule).toBeDefined();
+
+      const callers = cg.getCallers(repoModule!.id);
+      expect(callers.some((c) => c.node.name === 'MyApp.Service')).toBe(true);
+    });
+  });
 });

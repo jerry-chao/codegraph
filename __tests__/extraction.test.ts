@@ -4387,3 +4387,337 @@ void helperFunction(int count) {
     expect(getSupportedLanguages()).toContain('objc');
   });
 });
+
+// =============================================================================
+// Elixir
+// =============================================================================
+
+describe('Elixir Extraction', () => {
+  describe('Language detection', () => {
+    it('should detect Elixir files', () => {
+      expect(detectLanguage('user.ex')).toBe('elixir');
+      expect(detectLanguage('user_test.exs')).toBe('elixir');
+      expect(detectLanguage('lib/my_app/accounts.ex')).toBe('elixir');
+    });
+
+    it('should report Elixir as supported', () => {
+      expect(isLanguageSupported('elixir')).toBe(true);
+      expect(getSupportedLanguages()).toContain('elixir');
+    });
+  });
+
+  describe('Module extraction', () => {
+    it('should extract defmodule as module node', () => {
+      const code = `
+defmodule MyApp.Accounts do
+  def hello, do: :world
+end
+`;
+      const result = extractFromSource('accounts.ex', code);
+      const mod = result.nodes.find((n) => n.kind === 'module' && n.name === 'MyApp.Accounts');
+      expect(mod).toBeDefined();
+      expect(mod?.language).toBe('elixir');
+    });
+
+    it('should extract nested modules', () => {
+      const code = `
+defmodule MyApp.Accounts do
+  defmodule User do
+    def name, do: "user"
+  end
+end
+`;
+      const result = extractFromSource('accounts.ex', code);
+      expect(result.nodes.find((n) => n.kind === 'module' && n.name === 'MyApp.Accounts')).toBeDefined();
+      expect(result.nodes.find((n) => n.kind === 'module' && n.name === 'User')).toBeDefined();
+    });
+  });
+
+  describe('Function extraction', () => {
+    it('should extract def with arity', () => {
+      const code = `
+defmodule MyApp.Math do
+  def add(a, b), do: a + b
+  def zero, do: 0
+end
+`;
+      const result = extractFromSource('math.ex', code);
+      const add = result.nodes.find((n) => n.kind === 'function' && n.name === 'add/2');
+      const zero = result.nodes.find((n) => n.kind === 'function' && n.name === 'zero/0');
+      expect(add).toBeDefined();
+      expect(add?.visibility).toBe('public');
+      expect(zero).toBeDefined();
+    });
+
+    it('should extract defp as private', () => {
+      const code = `
+defmodule MyApp.Internal do
+  defp secret(x), do: x * 2
+end
+`;
+      const result = extractFromSource('internal.ex', code);
+      const secret = result.nodes.find((n) => n.kind === 'function' && n.name === 'secret/1');
+      expect(secret).toBeDefined();
+      expect(secret?.visibility).toBe('private');
+    });
+
+    it('should extract defmacro', () => {
+      const code = `
+defmodule MyApp.Macros do
+  defmacro my_if(condition, do: block) do
+    quote do
+      case unquote(condition) do
+        true -> unquote(block)
+        _ -> nil
+      end
+    end
+  end
+end
+`;
+      const result = extractFromSource('macros.ex', code);
+      const macro = result.nodes.find((n) => n.kind === 'function' && n.name === 'my_if/2');
+      expect(macro).toBeDefined();
+      expect(macro?.visibility).toBe('public');
+    });
+
+    it('should merge multi-clause defs into one node', () => {
+      const code = `
+defmodule MyApp.Factorial do
+  def calc(0), do: 1
+  def calc(n), do: n * calc(n - 1)
+end
+`;
+      const result = extractFromSource('factorial.ex', code);
+      const fns = result.nodes.filter((n) => n.kind === 'function' && n.name === 'calc/1');
+      expect(fns.length).toBe(1);
+    });
+  });
+
+  describe('Import/alias extraction', () => {
+    it('should extract alias as import node', () => {
+      const code = `
+defmodule MyApp.Web do
+  alias MyApp.Accounts.User
+  def get_user, do: %User{}
+end
+`;
+      const result = extractFromSource('web.ex', code);
+      const imp = result.nodes.find((n) => n.kind === 'import' && n.name === 'MyApp.Accounts.User');
+      expect(imp).toBeDefined();
+    });
+
+    it('should expand multi-alias', () => {
+      const code = `
+defmodule MyApp.Web do
+  alias MyApp.{Accounts, Posts}
+end
+`;
+      const result = extractFromSource('web.ex', code);
+      expect(result.nodes.find((n) => n.kind === 'import' && n.name === 'MyApp.Accounts')).toBeDefined();
+      expect(result.nodes.find((n) => n.kind === 'import' && n.name === 'MyApp.Posts')).toBeDefined();
+    });
+
+    it('should extract import/require/use', () => {
+      const code = `
+defmodule MyApp.Worker do
+  use GenServer
+  import Ecto.Query
+  require Logger
+end
+`;
+      const result = extractFromSource('worker.ex', code);
+      expect(result.nodes.find((n) => n.kind === 'import' && n.name === 'GenServer')).toBeDefined();
+      expect(result.nodes.find((n) => n.kind === 'import' && n.name === 'Ecto.Query')).toBeDefined();
+      expect(result.nodes.find((n) => n.kind === 'import' && n.name === 'Logger')).toBeDefined();
+    });
+  });
+
+  describe('Call extraction', () => {
+    it('should extract local calls with arity', () => {
+      const code = `
+defmodule MyApp.Caller do
+  def run do
+    helper(1, 2)
+  end
+
+  defp helper(a, b), do: a + b
+end
+`;
+      const result = extractFromSource('caller.ex', code);
+      const refs = result.unresolvedReferences.filter((r) => r.referenceKind === 'calls');
+      expect(refs.find((r) => r.referenceName === 'helper/2')).toBeDefined();
+    });
+
+    it('should extract qualified calls', () => {
+      const code = `
+defmodule MyApp.Caller do
+  def run(user) do
+    MyApp.Accounts.changeset(user, %{})
+  end
+end
+`;
+      const result = extractFromSource('caller.ex', code);
+      const refs = result.unresolvedReferences.filter((r) => r.referenceKind === 'calls');
+      expect(refs.find((r) => r.referenceName === 'MyApp.Accounts.changeset/2')).toBeDefined();
+    });
+
+    it('should handle pipe operator arity', () => {
+      const code = `
+defmodule MyApp.Pipeline do
+  def run(data) do
+    data
+    |> transform()
+    |> format(opts)
+  end
+
+  defp transform(x), do: x
+  defp format(x, _opts), do: x
+end
+`;
+      const result = extractFromSource('pipeline.ex', code);
+      const refs = result.unresolvedReferences.filter((r) => r.referenceKind === 'calls');
+      // `data |> transform()` → transform/1 (pipe adds 1 arg)
+      expect(refs.find((r) => r.referenceName === 'transform/1')).toBeDefined();
+      // `|> format(opts)` → format/2 (pipe adds 1 arg to the 1 explicit arg)
+      expect(refs.find((r) => r.referenceName === 'format/2')).toBeDefined();
+    });
+
+    it('should not emit control-flow forms as calls', () => {
+      const code = `
+defmodule MyApp.Flow do
+  def run(x) do
+    case x do
+      :ok -> :done
+      _ -> :error
+    end
+  end
+end
+`;
+      const result = extractFromSource('flow.ex', code);
+      const refs = result.unresolvedReferences.filter((r) => r.referenceKind === 'calls');
+      expect(refs.find((r) => r.referenceName.startsWith('case/'))).toBeUndefined();
+    });
+  });
+
+  describe('Struct extraction', () => {
+    it('should extract defstruct fields', () => {
+      const code = `
+defmodule MyApp.User do
+  defstruct [:name, :email, :age]
+end
+`;
+      const result = extractFromSource('user.ex', code);
+      const struct = result.nodes.find((n) => n.kind === 'struct' && n.name === 'MyApp.User');
+      expect(struct).toBeDefined();
+      const fields = result.nodes.filter((n) => n.kind === 'field');
+      expect(fields.find((f) => f.name === 'name')).toBeDefined();
+      expect(fields.find((f) => f.name === 'email')).toBeDefined();
+      expect(fields.find((f) => f.name === 'age')).toBeDefined();
+    });
+  });
+
+  describe('Protocol extraction', () => {
+    it('should extract defprotocol', () => {
+      const code = `
+defprotocol Sizable do
+  def size(thing)
+end
+`;
+      const result = extractFromSource('sizable.ex', code);
+      const proto = result.nodes.find((n) => n.kind === 'protocol' && n.name === 'Sizable');
+      expect(proto).toBeDefined();
+      const fn = result.nodes.find((n) => n.kind === 'function' && n.name === 'size/1');
+      expect(fn).toBeDefined();
+    });
+
+    it('should extract defimpl with implements edge', () => {
+      const code = `
+defimpl Sizable, for: List do
+  def size(list), do: length(list)
+end
+`;
+      const result = extractFromSource('sizable_list.ex', code);
+      const mod = result.nodes.find((n) => n.kind === 'module' && n.name === 'Sizable.List');
+      expect(mod).toBeDefined();
+      const implRef = result.unresolvedReferences.find(
+        (r) => r.referenceKind === 'implements' && r.referenceName === 'Sizable'
+      );
+      expect(implRef).toBeDefined();
+    });
+  });
+
+  describe('@behaviour extraction', () => {
+    it('should emit implements reference for @behaviour', () => {
+      const code = `
+defmodule MyApp.Worker do
+  @behaviour GenServer
+  def init(state), do: {:ok, state}
+end
+`;
+      const result = extractFromSource('worker.ex', code);
+      const ref = result.unresolvedReferences.find(
+        (r) => r.referenceKind === 'implements' && r.referenceName === 'GenServer'
+      );
+      expect(ref).toBeDefined();
+    });
+  });
+
+  describe('@doc and @spec extraction', () => {
+    it('should attach @doc to the next def', () => {
+      const code = `
+defmodule MyApp.Greeter do
+  @doc "Says hello"
+  def hello(name), do: "Hello, \#{name}"
+end
+`;
+      const result = extractFromSource('greeter.ex', code);
+      const fn = result.nodes.find((n) => n.kind === 'function' && n.name === 'hello/1');
+      expect(fn?.docstring).toBe('Says hello');
+    });
+
+    it('should attach @spec as signature', () => {
+      const code = `
+defmodule MyApp.Math do
+  @spec add(integer(), integer()) :: integer()
+  def add(a, b), do: a + b
+end
+`;
+      const result = extractFromSource('math.ex', code);
+      const fn = result.nodes.find((n) => n.kind === 'function' && n.name === 'add/2');
+      expect(fn?.signature).toContain('add(integer(), integer()) :: integer()');
+    });
+  });
+
+  describe('@callback extraction', () => {
+    it('should extract @callback as abstract function', () => {
+      const code = `
+defmodule MyApp.Behaviour do
+  @callback handle_event(event :: term(), state :: term()) :: {:ok, term()}
+end
+`;
+      const result = extractFromSource('behaviour.ex', code);
+      const fn = result.nodes.find((n) => n.kind === 'function' && n.name === 'handle_event/2');
+      expect(fn).toBeDefined();
+    });
+  });
+
+  describe('Alias-aware call candidates', () => {
+    it('should attach expanded candidate when alias is used', () => {
+      const code = `
+defmodule MyApp.Controller do
+  alias MyApp.Accounts.User
+
+  def create(params) do
+    User.changeset(params)
+  end
+end
+`;
+      const result = extractFromSource('controller.ex', code);
+      const ref = result.unresolvedReferences.find(
+        (r) => r.referenceKind === 'calls' && r.referenceName === 'User.changeset/1'
+      );
+      expect(ref).toBeDefined();
+      expect(ref?.candidates).toContain('MyApp.Accounts.User.changeset/1');
+    });
+  });
+});

@@ -88,6 +88,7 @@ export const LANGUAGES = [
   'lua',
   'luau',
   'objc',
+  'elixir',
   'yaml',
   'twig',
   'xml',

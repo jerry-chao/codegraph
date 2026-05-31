@@ -126,6 +126,50 @@ export function matchByQualifiedName(
     };
   }
 
+  // Elixir bridge: `Foo.Bar.changeset/2` → `Foo.Bar::changeset/2`
+  // Elixir call refs use `.` throughout but codegraph qualifiedNames use `::`
+  // to separate the container from the member.
+  if (ref.language === 'elixir') {
+    const slashIdx = ref.referenceName.lastIndexOf('/');
+    const dotIdx = ref.referenceName.lastIndexOf('.', slashIdx > 0 ? slashIdx : undefined);
+    if (dotIdx > 0) {
+      const modulePart = ref.referenceName.substring(0, dotIdx);
+      const funcPart = ref.referenceName.substring(dotIdx + 1);
+      const bridged = `${modulePart}::${funcPart}`;
+      const bridgedCandidates = context.getNodesByQualifiedName(bridged);
+      if (bridgedCandidates.length === 1) {
+        return {
+          original: ref,
+          targetNodeId: bridgedCandidates[0]!.id,
+          confidence: 0.9,
+          resolvedBy: 'qualified-name',
+        };
+      }
+    }
+
+    // Also try each entry in ref.candidates (alias-expansion targets)
+    if (ref.candidates) {
+      for (const candidate of ref.candidates) {
+        const cSlashIdx = candidate.lastIndexOf('/');
+        const cDotIdx = candidate.lastIndexOf('.', cSlashIdx > 0 ? cSlashIdx : undefined);
+        if (cDotIdx > 0) {
+          const cModule = candidate.substring(0, cDotIdx);
+          const cFunc = candidate.substring(cDotIdx + 1);
+          const cBridged = `${cModule}::${cFunc}`;
+          const cCandidates = context.getNodesByQualifiedName(cBridged);
+          if (cCandidates.length === 1) {
+            return {
+              original: ref,
+              targetNodeId: cCandidates[0]!.id,
+              confidence: 0.9,
+              resolvedBy: 'qualified-name',
+            };
+          }
+        }
+      }
+    }
+  }
+
   // Try partial qualified name match
   const parts = ref.referenceName.split(/[:.]/);
   const lastName = parts[parts.length - 1];
